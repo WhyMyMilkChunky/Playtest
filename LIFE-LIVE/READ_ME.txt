@@ -10,6 +10,12 @@ unrecognized-publisher/reputation warning; a Release build does not establish
 publisher trust or download reputation. Report any named antivirus detection
 separately, including its exact threat name.
 
+Character saves: use Continue for solo or Collab to host or join with the same
+local character. Return to the atrium before changing modes. A broken connection
+during a dungeon returns you to the last saved atrium state. Use identical builds.
+Keep cache/run_checkpoint.s3drun when moving to another folder. Back it up first.
+Only play with trusted friends. Your host controls the progress you bring home.
+
 Controls: WASD move, mouse look/fire, E interact, R reload, Shift sprint,
 Ctrl crouch/slide, Space jump, Tab dossier/inventory, Esc pause, F11 fullscreen.
 Controller: left stick move, right stick look, L3 toggle sprint (stopping forward
