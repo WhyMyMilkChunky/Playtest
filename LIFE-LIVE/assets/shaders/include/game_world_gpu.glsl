@@ -32,7 +32,11 @@ S3D_RESOURCE(0, 0) layout(std140) uniform S3DWorldFrameBlock
 	vec4 lightingLod;  // full-detail distance, fade end, distant light budget, enabled.
 	vec4 livingEye;    // twilight strength, previous adaptation texture index, outage, red event.
 	mat4 movingBlockers[64];
-	vec4 digitalAds;   // local display clock and first campaign texture layer.
+	vec4 digitalAds;   // local display clock, first campaign layer, first range terrain layer, and leaf material.
+	vec4 sunOcclusion;
+	vec4 sunOccluderMinimum[12];
+	vec4 sunOccluderMaximum[12];
+	vec4 localReflection[6];
 }
 worldFrame;
 

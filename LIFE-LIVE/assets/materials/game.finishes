@@ -243,3 +243,22 @@ material cellblock_lawn_floor yard_turf
 material cellblock_case_mark painted_steel
 material cellblock_bullseye paper
 material cellblock_acoustic_wall rubber
+
+material range_cinder rough_concrete
+material range_plywood rough_concrete
+material range_tin worn_steel
+material range_berm rough_concrete
+material range_bench painted_steel
+material range_target paper
+
+material range_asphalt rough_concrete
+material range_corrugated worn_steel
+material range_ply rough_concrete
+material range_concrete rough_concrete
+material range_orange painted_steel
+material range_seating rubber
+material range_tread tread_steel
+material range_track rubber
+material range_camera painted_steel
+
+material range_terrain_asphalt rough_concrete

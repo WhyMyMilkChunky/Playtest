@@ -24,6 +24,7 @@ layout(binding = 0, std140)
 	vec4 grading;           // theme LUT row, mix strength, vignette strength, cold exposure.
 	vec4 paniniProjection;
 	vec4 paniniTuning;
+	vec4 sunEye;
 }
 postFrame;
 

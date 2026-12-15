@@ -156,8 +156,9 @@ vec3 ModelLightingResponse(vec3 albedo, vec3 N, vec3 viewDirection, vec3 lightin
 	// rough cloth scatters the sky instead of reflecting a hard white rim.
 	environmentView = mix(normalView, 1.0, .55 * roughness * roughness);
 #endif
-	vec3 reflectedLight = directReflection + EnvironmentReflection(environmentField, environmentView,
-	    reflectance, smoothness, u_specularStrength);
+	vec3 reflectedLight = directReflection + (hasIndirect
+	    ? FxgiReflection(environmentField, vec3(reflectance), environmentView, roughness, u_specularStrength)
+	    : EnvironmentReflection(environmentField, environmentView, reflectance, smoothness, u_specularStrength));
 	vec3 ambientColor = albedo * ambientField;
 	if (u_modelFxgiOnly != 0) ambientColor = vec3(0.0);
 	if (hasIndirect)

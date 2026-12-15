@@ -45,6 +45,20 @@ vec3 FxgiSurfaceGloss(vec3 irradiance, vec3 directionalProfile)
 	return directionalProfile * (irradiance * FXGI_INV_PI);
 }
 
+// Approximate the integrated GGX response of a broad incident lobe.
+// The coefficients here operate on the engine's cosine-normalized bounce field.
+vec3 FxgiReflection(vec3 field, vec3 f0, float normalView, float roughness, float strength)
+{
+	float nv = clamp(normalView, 0.0, 1.0);
+	float r = clamp(roughness, 0.0, 1.0);
+	float edge = 1.0 - nv;
+	float edge2 = edge * edge;
+	float grazing = edge2 * edge2 * edge * (1.0 - r * r);
+	vec3 fresnel = mix(f0, vec3(1.0), grazing);
+	float visibility = 1.0 / (1.0 + r * r * (1.0 + edge));
+	return field * fresnel * (visibility * max(strength, 0.0));
+}
+
 float IndirectReflectionVisibility(float normalView, float occlusion, float roughness)
 {
 	float openness = clamp(occlusion, 0.0, 1.0);

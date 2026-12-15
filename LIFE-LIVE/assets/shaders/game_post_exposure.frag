@@ -76,17 +76,39 @@ vec2 RecoverSensitivity()
 	return mix(previous, vec2(target, surround), 1.0 - exp(-postFrame.adaptation.x / vec2(seconds, 0.18)));
 }
 
+float SolarDrive()
+{
+	if (postFrame.sunEye.z <= 0.0) return 0.0;
+	vec2 position = postFrame.sunEye.xy;
+	vec2 meter = (position - vec2(.14,.22)) / vec2(.72,.64);
+	float light = exp2(textureLod(u_source, S3DFramebufferUv(meter), 0.0).r);
+	float angle = length((position - .5) * vec2(postFrame.ocular.w, 1.0));
+	return postFrame.sunEye.z * (1.0 - smoothstep(.025,.28,angle)) * smoothstep(.55,.94,light);
+}
+
 void main()
 {
 	if (postFrame.texelModeHistory.z > 4.5)
 	{
-		FragColor = vec4(RecoverSensitivity(), 0.0, 1.0);
+		float scar = 0.0;
+		if (postFrame.sunEye.w > .5)
+		{
+			vec2 location = vec2(.14,.22) + S3DFramebufferUv(gl_FragCoord.xy / vec2(textureSize(u_source, 0))) * vec2(.72,.64);
+			vec2 delta = (location - postFrame.sunEye.xy) * vec2(postFrame.ocular.w, 1.0);
+			float target = SolarDrive() * exp(-dot(delta,delta) * 480.0);
+			float previous = postFrame.texelModeHistory.w > .5 ? texelFetch(u_exposure, ivec2(gl_FragCoord.xy), 0).b : 0.0;
+			scar = mix(previous, target, 1.0 - exp(-postFrame.adaptation.x / (target > previous ? .95 : 2.6)));
+		}
+		FragColor = vec4(RecoverSensitivity(), scar, 1.0);
 		return;
 	}
 	// a second state texel holds three independent cone gains without another pass.
 	if (gl_FragCoord.x > 1.0)
 	{
-		FragColor = vec4(AdaptCones(), 0.0);
+		float drive = SolarDrive();
+		float previous = postFrame.texelModeHistory.w > .5 ? texelFetch(u_exposure, ivec2(1,0), 0).a : 0.0;
+		float glare = mix(previous, drive, 1.0 - exp(-postFrame.adaptation.x / (drive > previous ? .18 : .32)));
+		FragColor = vec4(AdaptCones(), glare);
 		return;
 	}
 	float measured = MeterLogLuminance();

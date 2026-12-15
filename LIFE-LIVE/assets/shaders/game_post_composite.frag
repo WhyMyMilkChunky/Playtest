@@ -146,6 +146,19 @@ void main()
 	vec3 color = FilmResponse(AdaptConeColor(retinal, state.a));
 
 	vec3 display = DisplayColor(color);
+	if (postFrame.sunEye.w > .5 && postFrame.perception.y > .0001)
+	{
+		float veil = texelFetch(u_exposure, ivec2(1,0), 0).a;
+		vec2 delta = (uv - postFrame.sunEye.xy) * vec2(postFrame.ocular.w, 1.0);
+		float disc = exp(-dot(delta,delta) * 7200.0);
+		vec2 meter = (uv - vec2(.14,.22)) / vec2(.72,.64);
+		float mark = textureLod(u_recovery, S3DFramebufferUv(clamp(meter,0.0,1.0)), 0.0).b;
+		vec2 edge = min(meter, 1.0-meter);
+		mark *= smoothstep(0.0,.10,min(edge.x,edge.y)) * (1.0 - veil);
+		display = mix(display, vec3(1.0,.99,.965), veil * (.67 + .25 * exp(-dot(delta,delta)*9.0)));
+		display *= 1.0 - veil * disc * .28;
+		display = mix(display, vec3(.26,.22,.40), mark * .64);
+	}
 	if (postFrame.cinema.z > 0.0)
 	{
 		float value = dot(display, vec3(0.2126, 0.7152, 0.0722));

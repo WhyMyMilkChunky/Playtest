@@ -10,9 +10,7 @@
 #include "include/game_light_energy.glsl"
 #include "include/game_outdoor_daylight.glsl"
 
-// Opaque world surfaces never discard or replace depth. Reject hidden pixels
-// before material, stain, lighting and shadow work.
-layout(early_fragment_tests) in;
+// Cutout foliage must reject pixels before they write depth.
 
 layout(location = 0) out vec4 FragColor;
 
@@ -72,6 +70,17 @@ S3D_RESOURCE(0, 3) layout(std430) readonly buffer S3DWorldLightBuffer { S3DWorld
 #define u_emissiveMaterial worldFrame.counts.x
 #define u_digitalAdSeconds worldFrame.digitalAds.x
 #define u_digitalAdFirstMaterial int(worldFrame.digitalAds.y)
+#define u_rangeTerrainFirstMaterial int(worldFrame.digitalAds.z)
+#define u_leafMaterial int(worldFrame.digitalAds.w)
+#define u_localReflectionCurrent worldFrame.localReflection[0]
+#define u_localReflectionPrevious worldFrame.localReflection[1]
+#define u_localReflectionMin worldFrame.localReflection[2]
+#define u_localReflectionMax worldFrame.localReflection[3]
+#define u_localReflectionPreviousMin worldFrame.localReflection[4]
+#define u_localReflectionPreviousMax worldFrame.localReflection[5]
+#define u_sunOccluderCount int(worldFrame.sunOcclusion.x)
+#define u_sunOccluderMinimum worldFrame.sunOccluderMinimum
+#define u_sunOccluderMaximum worldFrame.sunOccluderMaximum
 #define u_shadowBias worldFrame.shadowSettings.x
 #define u_shadowDarkness worldFrame.shadowSettings.y
 #define u_softShadows int(worldFrame.shadowSettings.z)
@@ -149,6 +158,14 @@ uniform int u_fixedPuzzleLastMaterial;
 uniform int u_emissiveMaterial;
 uniform float u_digitalAdSeconds;
 uniform int u_digitalAdFirstMaterial;
+uniform int u_rangeTerrainFirstMaterial;
+uniform int u_leafMaterial;
+uniform vec4 u_localReflectionCurrent, u_localReflectionPrevious;
+uniform vec4 u_localReflectionMin, u_localReflectionMax;
+uniform vec4 u_localReflectionPreviousMin, u_localReflectionPreviousMax;
+uniform int u_sunOccluderCount;
+uniform vec4 u_sunOccluderMinimum[12];
+uniform vec4 u_sunOccluderMaximum[12];
 uniform int u_fullbright;
 uniform int u_powerOutage;
 uniform int u_redAlert;
@@ -190,6 +207,7 @@ S3D_RESOURCE(2, 4) uniform samplerCubeArray u_shadowMaps;
 S3D_RESOURCE(2, 5) uniform samplerCubeArray u_staticShadowMaps;
 S3D_RESOURCE(2, 10) uniform sampler2D u_eyeState0;
 S3D_RESOURCE(2, 11) uniform sampler2D u_eyeState1;
+S3D_RESOURCE(2, 12) uniform samplerCubeArray u_localReflection;
 
 #include "include/game_living_eye.glsl"
 
@@ -259,10 +277,10 @@ vec3 StripSpill(int offset, vec3 point, vec3 normal)
 	float screen = SpillData(offset + 12);
 	if (screen > 0.0)
 	{
-		vec3 slot = DigitalAdSlot(SpillData(offset + 13), screen > 1.5);
-		float fade = smoothstep(0.0, .52, slot.y) * (1.0 - smoothstep(slot.z - .34, slot.z, slot.y));
+		vec3 slot = DigitalAdSlot(SpillData(offset + 13), screen == 2.0);
+		float fade = screen >= 3.0 ? 1.0 : smoothstep(0.0, .52, slot.y) * (1.0 - smoothstep(slot.z - .34, slot.z, slot.y));
 		int brand = int(slot.x);
-		vec3 idle = screen > 1.5 ? vec3(.16, .57, .76) : adBackground[brand];
+		vec3 idle = screen == 2.0 ? vec3(.16, .57, .76) : adBackground[brand];
 		tint = mix(idle, adAccent[brand], fade);
 	}
 	float distanceToBar = sqrt(d2 + .001);
@@ -710,7 +728,7 @@ float DistantDiffuse(vec3 surfaceNormal, vec3 lightDirection)
 	return max(dot(surfaceNormal, lightDirection), 0.0) * 0.88;
 }
 
-float LocalLightAttenuation(int lightIndex, vec3 worldPosition, vec3 geometricNormal, out vec3 lightDirection,
+float LocalLightAttenuation(int lightIndex, vec3 worldPosition, vec3 geometricNormal, bool foliage, out vec3 lightDirection,
     out float spot, out float sourceVariance)
 {
 	lightDirection = vec3(0.0);
@@ -723,7 +741,7 @@ float LocalLightAttenuation(int lightIndex, vec3 worldPosition, vec3 geometricNo
 		return 0.0;
 	// Opaque geometry cannot receive a light lying behind its underlying plane.
 	// Reject before cone math, shading, and shadow texture reads.
-	if (dot(toLight, geometricNormal) <= 0.0) return 0.0;
+	if (!foliage && dot(toLight, geometricNormal) <= 0.0) return 0.0;
 	// Share one reciprocal square root between the direction and radial falloff.
 	// Preserve the original sub-millimetre distance and normalization cap.
 	float inverseDistance = inversesqrt(max(distanceSquared, 0.000001));
@@ -788,7 +806,7 @@ vec4 SampleFxgiAtlas(vec2 faceUv, vec3 geometricNormal, bool probe)
 vec3 FxgiGlossyEnvironment(vec3 direction, float roughness, vec3 irradiance, bool probe)
 {
 	// first-order directional light handles broad gloss; sharp reflections need spatial detail too.
-	float directionalWeight = 1.0 - 0.5 * roughness * roughness;
+	float directionalWeight = 1.0 - roughness * roughness / 3.0;
 	vec3 profile = DirectionalLight(fxgiRadianceRed, fxgiRadianceGreen, fxgiRadianceBlue,
 	    direction, directionalWeight);
 	return probe ? profile * max(u_fxgiStrength, 0.0) : FxgiSurfaceGloss(irradiance, profile);
@@ -804,6 +822,38 @@ vec3 FxgiNormalResponse(vec3 mappedNormal, vec3 probeIrradiance, bool probe)
 	vec3 base = probeIrradiance * FXGI_INV_PI;
 	return mix(vec3(1.0), clamp(mapped / max(base, vec3(0.0001)), vec3(0.65), vec3(1.40)),
 	    greaterThan(base, vec3(0.0001)));
+}
+
+// Low-count outdoor casters approximate the atrium's large structures and leafy crowns.
+float AtriumSunVisibility(vec3 worldPosition, vec3 normal)
+{
+	if (u_sunOccluderCount == 0 || u_outdoorDaylight < .108) return 1.0;
+	vec3 ray = -u_sunDirection;
+	vec3 start = worldPosition + normal * .06 + ray * .075;
+	vec3 raySign = mix(vec3(-1.0), vec3(1.0), greaterThanEqual(ray, vec3(0.0)));
+	vec3 inverseRay = raySign / max(abs(ray), vec3(.00001));
+	float shade = 1.0;
+	for (int i = 0; i < u_sunOccluderCount; ++i)
+	{
+		vec3 lo = u_sunOccluderMinimum[i].xyz, hi = u_sunOccluderMaximum[i].xyz;
+		vec3 a = (lo - start) * inverseRay, b = (hi - start) * inverseRay;
+		vec3 entry = min(a, b), exit = max(a, b);
+		float nearHit = max(entry.x, max(entry.y, entry.z));
+		float farHit = min(exit.x, min(exit.y, exit.z));
+		if (nearHit > farHit || nearHit < .035) continue;
+		if (u_sunOccluderMaximum[i].w < .5) return .07;
+		vec3 radius = max((hi - lo) * .5, vec3(.01));
+		vec3 relative = (start - (lo + hi) * .5) / radius;
+		vec3 direction = ray / radius;
+		float t = -dot(relative, direction) / dot(direction, direction);
+		vec3 closest = relative + direction * max(t, 0.0);
+		float coverage = 1.0 - smoothstep(.47, 1.0, dot(closest, closest));
+		vec3 crown = start + ray * t;
+		float dapple = .5 + .5 * sin(crown.x * 18.1 + sin(crown.z * 19.3) * 1.6) *
+		    sin(crown.z * 16.9 + crown.y * 12.6);
+		shade *= 1.0 - coverage * mix(.28, .87, dapple);
+	}
+	return shade;
 }
 
 vec3 DistantAmbient(vec3 geometricNormal, float ambientOcclusion)
@@ -878,14 +928,16 @@ vec4 FinishWorldColor(vec3 color, int material, vec3 materialAlbedo, float fog)
 }
 
 vec3 DistantWorldColor(vec3 baseColor, vec3 lightingPosition, vec3 geometricNormal, float ambientOcclusion,
-    vec3 indirect, bool giMapped, bool projectedUv, float rodMask, out float rodEnergy)
+    vec3 indirect, bool giMapped, bool projectedUv, bool foliage, float rodMask, out float rodEnergy)
 {
 	float giBlend = FxgiBlend(giMapped);
 	vec3 lighting = DistantAmbient(geometricNormal, ambientOcclusion) * (1.0 - giBlend) *
 	    (u_powerOutage != 0 ? .08 : 1.0);
 	if (u_powerOutage == 0)
 		lighting += DaylightFill(geometricNormal, ambientOcclusion) +
-		    SunEnergy(giBlend, ambientOcclusion) * DistantDiffuse(geometricNormal, -u_sunDirection);
+		    SunEnergy(giBlend, ambientOcclusion) * AtriumSunVisibility(lightingPosition, geometricNormal) *
+		    (DistantDiffuse(geometricNormal, -u_sunDirection) +
+		        (foliage ? .25 * max(dot(geometricNormal, u_sunDirection), 0.0) : 0.0));
 	if (FxgiOnlyView()) lighting = vec3(0.0);
 	uvec2 lightMasks = WorldLightMasks(lightingPosition, geometricNormal, projectedUv, 0.0, lighting);
 	while (any(notEqual(lightMasks, uvec2(0u))))
@@ -896,9 +948,10 @@ vec3 DistantWorldColor(vec3 baseColor, vec3 lightingPosition, vec3 geometricNorm
 		vec3 direction;
 		float spot, sourceVariance;
 		float attenuation =
-		    LocalLightAttenuation(index, lightingPosition, geometricNormal, direction, spot, sourceVariance);
+		    LocalLightAttenuation(index, lightingPosition, geometricNormal, foliage, direction, spot, sourceVariance);
 		if (attenuation <= 0.0 || spot <= 0.0) continue;
 		float diffuseResponse = DistantDiffuse(geometricNormal, direction);
+		if (foliage) diffuseResponse += .55 * max(dot(-geometricNormal, direction), 0.0);
 		// A light behind this face cannot contribute diffuse light in the distant path.
 		if (diffuseResponse <= 0.0) continue;
 		attenuation *= PointShadowVisibility(index, lightingPosition, geometricNormal, direction, 0.0);
@@ -928,6 +981,89 @@ bool IsStructuralMaterial(int material)
 
 
 
+vec3 RangeTerrainColor(vec3 pavement, vec3 world, vec2 terrainUv, vec2 uvDx, vec2 uvDy)
+{
+	// Match the authored mask to the 116 by 76 metre field. The three noise-painted
+	// channels are gravel, foundation grime and worn rubber in that order.
+	vec2 maskUv = clamp(world.xz / vec2(116.0, 76.0) + .5, vec2(.004), vec2(.996));
+	float first = float(u_rangeTerrainFirstMaterial);
+	vec3 mask = textureLod(u_albedoMaps, vec3(maskUv, first + 4.0), 0.0).rgb;
+	float grain = dot(pavement, vec3(.2126, .7152, .0722)) - .20;
+	vec3 weights = clamp(mask + grain * .38, 0.0, 1.0);
+	float layer = 1.0;
+	float blend = weights.r;
+	if (weights.g > blend)
+	{
+		layer = 2.0;
+		blend = weights.g;
+	}
+	if (weights.b > blend)
+	{
+		layer = 3.0;
+		blend = weights.b;
+	}
+	if (blend > .025)
+	{
+		vec3 wornSurface = textureGrad(u_albedoMaps, vec3(terrainUv, first + layer), uvDx, uvDy).rgb;
+		pavement = mix(pavement, wornSurface, blend);
+	}
+	return pavement * (1.0 - mask.g * .25);
+}
+
+vec3 ProbeRay(vec3 at, vec3 ray, vec3 origin, vec3 lo, vec3 hi)
+{
+	if (any(lessThan(at, lo)) || any(greaterThan(at, hi)) || any(lessThanEqual(hi, lo))) return ray;
+	vec3 boundary = mix(lo, hi, greaterThanEqual(ray, vec3(0.0)));
+	vec3 safeRay = mix(vec3(-1.0), vec3(1.0), greaterThanEqual(ray, vec3(0.0))) * max(abs(ray), vec3(.0001));
+	vec3 steps = (boundary - at) / safeRay;
+	float distance = min(min(steps.x, steps.y), steps.z);
+	vec3 direction = at + ray * distance - origin;
+	vec3 projected = dot(direction, direction) > .00001 ? normalize(direction) : ray;
+    vec3 edge = min(at - lo, hi - at);
+    return normalize(mix(ray, projected, smoothstep(0.0, 1.0, min(edge.x, min(edge.y, edge.z)))));
+}
+
+vec3 ProbeRadiance(vec3 ray, float cube, float roughness)
+{
+	vec3 center = textureLod(u_localReflection, vec4(ray, cube), 0.0).rgb;
+	if (roughness <= .08) return center;
+	// Broaden the reflection without generating or sampling a mip chain every update.
+	vec3 side = normalize(cross(ray, abs(ray.y) > .92 ? vec3(1, 0, 0) : vec3(0, 1, 0)));
+	vec3 up = cross(ray, side);
+	float radius = .36 * roughness * roughness;
+	vec3 filtered = center * .40 +
+	    (textureLod(u_localReflection, vec4(ray + (up + side) * radius, cube), 0.0).rgb +
+	     textureLod(u_localReflection, vec4(ray + (up - side) * radius, cube), 0.0).rgb +
+	     textureLod(u_localReflection, vec4(ray - up * radius, cube), 0.0).rgb) * .20;
+    return mix(center, filtered, smoothstep(.08, .29, roughness));
+}
+
+vec3 LocalReflection(vec3 fallback, vec3 at, vec3 ray, float roughness, float strength)
+{
+	if (u_localReflectionCurrent.w < .5 || roughness >= .58 || strength < .01 || FxgiOnlyView()) return fallback;
+	float distanceSq = dot(at - u_cameraPosition, at - u_cameraPosition);
+	if (distanceSq >= 196.0) return fallback;
+	float influence = (1.0 - smoothstep(36.0, 196.0, distanceSq)) *
+	    (1.0 - smoothstep(.29, .58, roughness));
+	float approach = 1.0 - smoothstep(4.0, 64.0, dot(u_cameraPosition - u_localReflectionCurrent.xyz,
+	    u_cameraPosition - u_localReflectionCurrent.xyz));
+	influence *= approach;
+	if (influence < .002) return fallback;
+	vec3 currentRay = ProbeRay(at, ray, u_localReflectionCurrent.xyz, u_localReflectionMin.xyz,
+	    u_localReflectionMax.xyz);
+	vec3 field = ProbeRadiance(currentRay, u_localReflectionCurrent.w - 1.0, roughness);
+	float blend = smoothstep(0.0, 1.0, u_localReflectionMin.w);
+	if (blend < .999 && u_localReflectionPrevious.w >= .5)
+	{
+		vec3 previousRay = ProbeRay(at, ray, u_localReflectionPrevious.xyz, u_localReflectionPreviousMin.xyz,
+		    u_localReflectionPreviousMax.xyz);
+		vec3 previous = ProbeRadiance(previousRay, u_localReflectionPrevious.w - 1.0, roughness);
+		field = mix(previous, field, blend);
+	}
+	else if (u_localReflectionPrevious.w < .5) influence *= blend;
+	return mix(fallback, field, influence);
+}
+
 void main()
 {
 	// Models use -(layer + 1); disks reserve -513-layer for shell tinting.
@@ -949,6 +1085,7 @@ void main()
 	                   ? texturePosition.xz
 	                   : (absoluteNormal.x > absoluteNormal.z ? texturePosition.zy : texturePosition.xy);
 	const float structuralTextureScale = 0.125;
+	bool foliage = material == u_leafMaterial;
 	bool structural = material == u_floorMaterial || material == u_wallMaterial ||
 	                  material == u_ceilingMaterial || material == u_panelMaterial ||
 	                  IsStructuralMaterial(material);
@@ -964,6 +1101,7 @@ void main()
 	// Disk artwork is natively 16px; its nearest-expanded array layer must also
 	// use that grid for lighting and sampling instead of inventing 128px detail.
 	if (tintedDisk) materialTextureSize = vec2(16.0);
+	if (foliage) materialTextureSize = vec2(64.0);
 	vec2 uvDx = dFdx(materialUv), uvDy = S3D_DFDY(materialUv);
 	TexelSample samplePoint = S3DProjectTexel(materialUv, materialTextureSize, uvDx, uvDy);
 	vec4 faceBounds = HasFxgi() ? fxgiUvBounds : vec4(0.0, 0.0, 1.0, 1.0);
@@ -982,7 +1120,7 @@ void main()
 	float texelBakedAo = S3DTexelValue(bakedAmbientOcclusion, texelScreenOffset);
 	float fog = smoothstep(u_fogNear, u_fogFar, length(position - u_cameraPosition));
 	bool diagnosticView = FxgiOnlyView();
-	if (u_fullbright == 0 && !diagnosticView && fog >= 1.0)
+	if (!foliage && u_fullbright == 0 && !diagnosticView && fog >= 1.0)
 	{
 		FragColor = vec4(u_fogColor, 1.0);
 		return;
@@ -991,7 +1129,10 @@ void main()
 	vec4 albedoSample = material == u_emissiveMaterial
 	                        ? vec4(1.0)
 	                        : textureGrad(u_albedoMaps, vec3(sampleUv, float(material)), uvDx, uvDy);
+	if (foliage && albedoSample.a < .5) discard;
 	vec3 materialAlbedo = albedoSample.rgb;
+	if (u_rangeTerrainFirstMaterial >= 0 && material == u_rangeTerrainFirstMaterial && geometricNormal.y > .72)
+		materialAlbedo = RangeTerrainColor(materialAlbedo, lightingPosition, sampleUv, uvDx, uvDy);
 	vec3 surfaceTint = material == u_emissiveMaterial ? instanceColor : mix(vec3(1.0), instanceColor, 0.42);
 	if (tintedDisk)
 	{
@@ -1004,7 +1145,7 @@ void main()
 	vec3 baseColor = surfaceTint * materialAlbedo;
 	float bloodMask = BloodInkEnabled() ? WorldBloodMask(lightingPosition, bloodSurface) : 0.0;
 	baseColor = mix(baseColor, BLOOD_BASE_COLOR, bloodMask);
-	float rodMask = mix(albedoSample.a, 1.0, bloodMask);
+	float rodMask = foliage ? 1.0 : mix(albedoSample.a, 1.0, bloodMask);
 	if (u_fullbright != 0 && !FxgiOnlyView())
 	{
 		FragColor = vec4(baseColor, 1.0);
@@ -1030,7 +1171,7 @@ void main()
 	{
 		float rodEnergy;
 		vec3 color = DistantWorldColor(baseColor, lightingPosition, geometricNormal, ambientOcclusion,
-		    indirect, giMapped, !fixedImage, rodMask, rodEnergy);
+		    indirect, giMapped, !fixedImage, foliage, rodMask, rodEnergy);
 		FragColor = FinishWorldColor(color, material, materialAlbedo, fog, rodEnergy);
 		return;
 	}
@@ -1124,7 +1265,7 @@ void main()
 	vec3 directDiffuse = vec3(0.0), directReflection = vec3(0.0);
 	if ((giBlend < 1.0 || u_outdoorDaylight > 0.0) && u_powerOutage == 0 && !diagnosticView)
 	{
-		vec3 sunColor = SunEnergy(giBlend, ambientOcclusion);
+		vec3 sunColor = SunEnergy(giBlend, ambientOcclusion) * AtriumSunVisibility(lightingPosition, geometricNormal);
 		vec3 sunDirection = -u_sunDirection;
 		float sunDiffuse;
 		if (facetRelay)
@@ -1142,6 +1283,8 @@ void main()
 			    sunDirection, reflectionStrength, fastResponse, detailedResponse, normalView, viewMask);
 		}
 		directDiffuse = diffuseColor * sunColor * sunDiffuse;
+		if (foliage) directDiffuse += diffuseColor * sunColor * vec3(1.0, 1.14, .62) *
+		    (.86 * pow(max(dot(N, -sunDirection), 0.0), 1.25));
 	}
 	vec3 reflectionDirection = reflect(-viewDirection, N);
 	float environmentBlend = FxgiOnlyView() ? 1.0 : giBlend;
@@ -1157,6 +1300,7 @@ void main()
 	if (giMapped)
 		environmentField += FxgiGlossyEnvironment(
 		    BroadReflectionDirection(N, reflectionDirection, roughness), roughness, indirect, giProbe);
+	environmentField = LocalReflection(environmentField, lightingPosition, reflectionDirection, roughness, reflectionStrength);
 	environmentField *= IndirectReflectionVisibility(normalView, ambientOcclusion, roughness);
 
 	uvec2 lightMasks = WorldLightMasks(lightingPosition, geometricNormal, !fixedImage, detailWeight, ambientField);
@@ -1169,7 +1313,7 @@ void main()
 		vec3 localLightDirection;
 		float spot, sourceVariance;
 		float attenuation = LocalLightAttenuation(
-		    lightIndex, lightingPosition, geometricNormal, localLightDirection, spot, sourceVariance);
+		    lightIndex, lightingPosition, geometricNormal, foliage, localLightDirection, spot, sourceVariance);
 		if (attenuation <= 0.0 || spot <= 0.0) continue;
 		float diffuseResponse;
 		vec3 facetSpecular = vec3(0.0);
@@ -1185,8 +1329,12 @@ void main()
 			diffuseResponse = mix(DistantDiffuse(geometricNormal, localLightDirection),
 			    RelayDiffuse(N, viewDirection, localLightDirection, diffuseParameters, normalView),
 			    detailWeight);
+		float transmission = 0.0;
+		if (foliage)
+			transmission = .84 * max(dot(-N, localLightDirection), 0.0) *
+			    mix(.48, 1.0, max(dot(viewDirection, -localLightDirection), 0.0));
 		// Skip shadow reads when neither component can receive this light.
-		if (diffuseResponse <= 0.0 && (facetRelay ? all(lessThanEqual(facetSpecular, vec3(0.0)))
+		if (diffuseResponse + transmission <= 0.0 && (facetRelay ? all(lessThanEqual(facetSpecular, vec3(0.0)))
 		                                          : (reflectionStrength <= 0.0 || normalView <= 0.0 ||
 		                                                dot(N, localLightDirection) <= 0.0)))
 			continue;
@@ -1197,7 +1345,8 @@ void main()
 		attenuation *= spot;
 		attenuation *= lightWeight;
 		vec3 lightColor = LightColor(lightIndex);
-		directDiffuse += diffuseColor * lightColor * attenuation * diffuseResponse * 0.92;
+		directDiffuse += diffuseColor * lightColor * attenuation *
+		    (vec3(diffuseResponse * .92) + transmission * vec3(.87, 1.20, .58));
 		if (detailWeight > 0.0)
 		{
 			if (facetRelay)
@@ -1209,7 +1358,9 @@ void main()
 		}
 	}
 
-	vec3 environmentReflection = facetRelay ? FacetRelayEnvironment(environmentField, normalView,
+	vec3 environmentReflection = giMapped
+	    ? FxgiReflection(environmentField, reflectanceColor, normalView, roughness, reflectionStrength)
+	    : facetRelay ? FacetRelayEnvironment(environmentField, normalView,
 	                                              reflectanceColor, roughness, reflectionStrength)
 	                                        : EnvironmentReflection(environmentField, normalView, reflectance,
 	                                              smoothness, reflectionStrength);

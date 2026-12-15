@@ -148,14 +148,15 @@ bool AdLayout(vec2 p, float aspect, int brand, float intro, out vec2 art)
 
 vec3 DigitalAdColor(vec2 uv, vec3 worldPosition, vec3 display)
 {
-    vec3 slot = DigitalAdSlot(display.y, display.z > 1.5);
+    bool continuous = display.z >= 2.5;
+    vec3 slot = DigitalAdSlot(display.y, !continuous && display.z > 1.5);
     int brand = int(slot.x);
     float age = slot.y;
     float aspect = clamp(display.x, .4, 16.0);
     vec2 p = uv - .5;
     vec2 graphic = p * vec2(max(aspect, 1.0), max(1.0 / aspect, 1.0));
-    float reveal = smoothstep(0.0, .52, age);
-    float leave = 1.0 - smoothstep(slot.z - .34, slot.z, age);
+    float reveal = continuous ? 1.0 : smoothstep(0.0, .52, age);
+    float leave = continuous ? 1.0 : 1.0 - smoothstep(slot.z - .34, slot.z, age);
     vec3 accent = adAccent[brand];
     float detail = 1.0 - smoothstep(.015, .055, max(fwidth(graphic.x), fwidth(graphic.y)));
     vec3 color = adBackground[brand] * (1.32 - dot(p, p));
@@ -171,6 +172,6 @@ vec3 DigitalAdColor(vec2 uv, vec3 worldPosition, vec3 display)
     }
     float scan = 1.0 - .03 * (1.0 - cos(uv.y * 402.12)) * (1.0 - smoothstep(.005, .016, fwidth(uv.y)));
     float fog = smoothstep(u_fogNear, u_fogFar, length(worldPosition - u_cameraPosition));
-    if (u_powerOutage != 0) color *= .035;
+    if (u_powerOutage != 0 && !continuous) color *= .035;
     return mix(color * scan, u_fogColor, fog);
 }

@@ -12,5 +12,7 @@ S3D_RESOURCE(0, 0) uniform CellblockFrame
 	vec4 sun;
 	vec4 fog;
 	vec4 fogFar;
+	vec4 horizon;
+	vec4 zenith;
 }
 frame;

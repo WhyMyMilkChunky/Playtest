@@ -203,3 +203,30 @@ material cellblock_lawn_floor assets/textures/game/cellblock_lawn_floor.png auto
 material cellblock_case_mark assets/textures/game/cellblock_case_mark.png auto auto auto
 material cellblock_bullseye assets/textures/game/cellblock_bullseye.png auto auto auto
 material cellblock_acoustic_wall assets/textures/game/cellblock_acoustic_wall.png auto auto auto
+
+material range_cinder assets/textures/game/stadium/cinder.png auto auto auto
+material range_plywood assets/textures/game/stadium/plywood.png auto auto auto
+material range_tin assets/textures/game/stadium/tin.png auto auto auto
+material range_berm assets/textures/game/stadium/berm.png auto auto auto
+material range_bench assets/textures/game/stadium/bench.png auto auto auto
+material range_target assets/textures/game/stadium/target.png auto auto auto
+
+material range_asphalt assets/textures/game/stadium/range_asphalt.png auto auto auto
+material range_corrugated assets/textures/game/stadium/range_corrugated.png auto auto auto
+material range_ply assets/textures/game/stadium/range_ply.png auto auto auto
+material range_concrete assets/textures/game/stadium/range_concrete.png auto auto auto
+material range_orange assets/textures/game/stadium/range_orange.png auto auto auto
+material range_seating assets/textures/game/stadium/range_seating.png auto auto auto
+material range_tread assets/textures/game/stadium/range_tread.png auto auto auto
+material range_track assets/textures/game/stadium/range_track.png auto auto auto
+material range_camera assets/textures/game/stadium/range_camera.png auto auto auto
+
+# Floodlight Range terrain layers, in shader order.
+material range_terrain_asphalt assets/textures/game/stadium/range_terrain_asphalt.png auto auto auto
+material range_terrain_gravel assets/textures/game/stadium/range_terrain_gravel.png - - -
+material range_terrain_silt assets/textures/game/stadium/range_terrain_silt.png - - -
+material range_terrain_rubber assets/textures/game/stadium/range_terrain_rubber.png - - -
+material range_terrain_mask assets/textures/game/stadium/range_terrain_mask.png - - -
+
+material tree_bark assets/textures/game/tree_bark.png auto auto auto
+material tree_leaf assets/textures/game/tree_leaf.png assets/textures/game/tree_leaf_normal.png auto auto
